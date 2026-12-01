@@ -8214,11 +8214,11 @@
   "saudi arabia": "arabie_saoudite"
  },
  "quota": {
-  "month": "2026-11",
-  "calls": 401,
+  "month": "2026-12",
+  "calls": 2,
   "key": "71fc8c58"
  },
- "issuers_checked": "2026-11",
+ "issuers_checked": "2026-12",
  "prices": {
   "6085": {
    "checked": "2026-11-15",
