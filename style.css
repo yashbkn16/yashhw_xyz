@@ -181,7 +181,7 @@ img.face.catalogue { opacity: .85; }
 /* ---------- Map: the collection as nodes, free to drag ---------- */
 
 .map { display: flex; flex-wrap: wrap; gap: 1.5rem; }
-.map-key { flex-basis: 100%; margin: 0 0 -.75rem; font-size: .875rem; line-height: 1.5; }
+.map-key { flex-basis: 100%; margin: -.75rem 0 0; font-size: .875rem; }   /* under the map */
 .map[hidden] { display: none; }
 .stage {
   flex: 999 1 32rem; min-width: 0; position: relative;
