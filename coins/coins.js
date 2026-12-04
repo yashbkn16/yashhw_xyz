@@ -52,6 +52,10 @@ let shownIn = 'INR';
 try { shownIn = localStorage.getItem('currency') || 'INR'; } catch {}
 const sum = (list, r = rates) => list.reduce((s, e) => s + (worth(e, r, shownIn) ?? 0), 0);
 const total = (list) => money(sum(list), shownIn);
+// Estimates are rough: round them so they read as rough (₹4,041 → ₹4,000).
+// Whole units once a sum is big enough that paise or cents are noise.
+const whole = (n) => money(n >= 10 ? Math.round(n) : n, shownIn).replace(/\.00$/, '');
+const rough = (n) => (n >= 1000 ? Math.round(n / 100) * 100 : n >= 100 ? Math.round(n / 10) * 10 : n);
 const range = ({ low, high }) => Math.round(low) === Math.round(high) ? `~${money(low, shownIn)}` : `${money(low, shownIn)}–${money(high, shownIn)}`;
 
 if (document.getElementById('groups')) listPage();
@@ -78,7 +82,7 @@ function listPage() {
 
   document.getElementById('summary').textContent =
     `${plural(coins, 'coin')} · ${plural(pieces(collection) - coins, 'note')} · ` +
-    `${new Set(collection.map((e) => e.country)).size} countries · ${span(yearsOf(collection))}`;
+    `${new Set(collection.map((e) => e.country)).size} countries · ${span(yearsOf(collection)).replace('–', '–\u2060')}`;   // no break inside 1821–2025
 
   // The whole collection at face value, at live rates. Hidden if rates can't load.
   // `quiet`: a minute's refresh changes the number in place, without the roll.
@@ -91,19 +95,22 @@ function listPage() {
     document.getElementById('worth').hidden = false;
     // Say how fresh the rates are, and how the total moved since the day before.
     const change = rates.before && sum(collection) - sum(collection, rates.before);
-    const moved = change == null ? '' : Math.abs(change) < 0.005 ? ` · unchanged since ${rates.before.date}`
-      : ` · ${change > 0 ? '+' : '−'}${money(Math.abs(change), shownIn)} since ${rates.before.date}`;
+    const yesterday = new Date(Date.now() - 864e5).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+    const since = rates.before?.date === yesterday ? 'yesterday' : rates.before?.date.replace(' ', '\u00a0');   // "2 Dec" stays on one line
+    const moved = change == null ? '' : Math.abs(change) < 0.01 ? ` Unchanged since ${since}.`
+      : ` ${change > 0 ? 'Up' : 'Down'} ${whole(Math.abs(change))} since ${since}.`;
     const when = rates.live
-      ? `live exchange rates, as of ${rates.live.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-      : `rates of ${rates.date}, updated daily`;
-    document.getElementById('worth-note').textContent = `face value of everything here · ${when}${moved}`;
+      ? `using live exchange rates (updated ${rates.live.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}).`
+      : `using the exchange rates of ${rates.date}.`;
+    document.getElementById('worth-note').textContent = `What everything here is worth at face value, ${when}${moved}`;
     // Above face value: catalogue estimates and silver, for the pieces that have them.
     const valued = collection.filter((e) => collectorValue(e, rates, shownIn));
     const extra = document.getElementById('worth-collector');
     extra.hidden = !valued.length;
     if (valued.length) {
       const all = valued.reduce((a, e) => { const v = collectorValue(e, rates, shownIn); return { low: a.low + v.low, high: a.high + v.high }; }, { low: 0, high: 0 });
-      extra.textContent = `to a collector: ${range(all)} for the ${plural(pieces(valued), 'piece')} with a catalogue price or silver in them`;
+      const low = whole(rough(all.low)), high = whole(rough(all.high));
+      extra.textContent = `To a collector, ${pieces(valued)} of them (the rarer ones, and those made of silver) are worth about ${low === high ? low : `${low}–${high}`}.`;
     }
   }
   showWorth();

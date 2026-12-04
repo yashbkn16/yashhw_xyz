@@ -13,9 +13,7 @@ const SPLIT = 25;          // a country with more types than this opens into sub
 const CELL = 90;           // spatial grid: nodes only push against near neighbours
 const THRESHOLD = 4;       // px a press may wander and still count as a click
 const MAXV = 12;           // px per frame: the fastest anything may move (in the solver)
-const GROW = 1.3;
-// Phones lift a node with a held finger (a swipe scrolls); a mouse just drags.
-const dragHint = matchMedia('(hover: none)').matches ? 'hold to drag' : 'drag anything';          // an open country is drawn this much bigger, its contents around it
+const GROW = 1.3;          // an open country is drawn this much bigger, its contents around it
 const HOLD = 260;          // ms a finger must rest on a node before it lifts to be dragged
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 // Easing: out (decelerate), back (a small overshoot, like a spring), in (accelerate away).
@@ -39,8 +37,8 @@ const SHORT_NAMES = { 'United Arab Emirates': 'UAE', 'United Kingdom': 'UK', 'Un
 
 export function mountMap(root, { pieceUrl, total, esc, plural, pieces, decade, span, picture }) {
   root.innerHTML = `
-    <p class="map-key mono dim"></p>
     <div class="stage"><svg aria-label="Map of the collection"><g class="regions"></g><g class="edges"></g><g class="nodes"></g></svg></div>
+    <p class="map-key dim">○ is a coin and ▭ a note.</p>
     <aside class="panel" aria-live="polite"></aside>`;
   const svg = root.querySelector('svg');
   const [gRegions, gEdges, gNodes] = svg.children;
@@ -90,10 +88,6 @@ export function mountMap(root, { pieceUrl, total, esc, plural, pieces, decade, s
 
     layoutHomes();   // also places each country at its home
     drawRegions();
-    // One line on how to read the map, so the arrangement explains itself.
-    root.querySelector('.map-key').textContent = by === 'country'
-      ? `laid out like a world map: countries gather by region · a bigger circle means more pieces · ○ coin  ▭ note · tap a country to open it, anywhere else to close · ${dragHint}`
-      : `decades run left to right · a bigger circle means more pieces · ○ coin  ▭ note · tap a decade to open it, anywhere else to close · ${dragHint}`;
     draw();
     showPanel();
     // Entrance: everything is solved in place, then the countries pop up in a sweep from

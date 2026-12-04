@@ -285,9 +285,10 @@ Mac, Python lacks CA certificates; prefix with `SSL_CERT_FILE=/etc/ssl/cert.pem`
 
 **`coins.js`** loads the data and today's rates in parallel, then:
 - *Coins page*: summary line (coins · notes · countries · year span), the collection's
-  face value at live rates with a currency picker, a line saying "live exchange rates, as of
-  HH:MM" (or which day, if only daily rates loaded) and how the total moved since yesterday;
-  the total and time refresh in place every minute while the tab is visible, a line "to a collector: …" summing
+  face value at live rates with a currency picker, a sentence saying what the number is, the
+  time of the rates (or which day, if only daily rates loaded) and how much it moved since
+  yesterday ("Down ₹27 since yesterday."), then one saying what a collector might pay;
+  the total and time refresh in place every minute while the tab is visible; the collector sentence sums
   catalogue estimates and silver for the pieces that have them, controls, then the map or list.
   Controls: `[map] [list]` (map is the default), `[all] [coins] [notes]`,
   `[by country] [by decade]`.
@@ -324,9 +325,12 @@ Mac, Python lacks CA certificates; prefix with `SSL_CERT_FILE=/etc/ssl/cert.pem`
   Australian pre-decimal, pfennig, euro notes).
 
 **`map.js`** (loaded with dynamic `import()` the first time the map is shown)
-- A one-line key above the map explains the arrangement ("countries gather by region ·
-  a bigger circle means more pieces · ○ coin ▭ note · …"). The owner wants visitors to
-  understand why the map is laid out as it is; keep the key and the region names.
+- Under the map, one line: "○ is a coin and ▭ a note." Nothing above it (the owner, Dec
+  2026, removed the longer explanation of the layout and of tapping and dragging).
+  Explanations on the coins page are **sentences in the prose font**, not mono fragments
+  joined with "·" (the owner: "how is anyone supposed to understand this mumbo jumbo?").
+  Mono is for labels, numbers and controls only. Rough figures are rounded so they read
+  as rough (₹4,041 → ₹4,000).
 - **Layout "by country" is a packed world map**, not free physics (free physics could not
   keep 33 labelled countries tidy on a phone). `REGION_AT` (landscape) and
   `REGION_AT_TALL` (portrait) give each region its place on a world map: Americas west,
@@ -344,8 +348,6 @@ Mac, Python lacks CA certificates; prefix with `SSL_CERT_FILE=/etc/ssl/cert.pem`
   The open country grows (`GROW = 1.3`, its contents spaced around the bigger circle).
   **One country open at a time**: opening another closes the first. A tap on empty map
   space (or Escape) closes everything (`collapse()`; the owner asked for this, Dec 2026).
-  The key says so: "tap a country to open it, anywhere else to close", then "hold to drag"
-  on touch screens or "drag anything" with a mouse.
   Spacing: coins 40 px apart (tap areas), sub-groups by their name width; after `solve()`
   a few direct nudges enforce these exactly (fast cooling can leave them a little short).
 - **Motion = solve, then glide** (Dec 2026; the owner asked for it "smooth"). The spring
@@ -375,7 +377,6 @@ Mac, Python lacks CA certificates; prefix with `SSL_CERT_FILE=/etc/ssl/cert.pem`
   The `click` that follows a tap is swallowed (Android retargeting). (Until Dec 2026 any
   touch on a node was claimed with `touchstart` `preventDefault`, which made the map hard
   to scroll past on a phone.)
-- A one-line key above the map explains the arrangement; keep it and the region names.
 
 Scaling plan when the collection grows: up to ~300 types nothing changes; past ~500,
 remove `[open all]`-style behaviour and keep only one country simulated; past ~2,000,

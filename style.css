@@ -91,7 +91,7 @@ body.wide { max-width: 64rem; }
 /* The live value: one big number, the currency picker, one quiet line under it. */
 .worth { margin: 2rem 0 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .75rem; }
 .worth span { font: 2rem var(--mono); }
-.worth small { flex-basis: 100%; }
+.worth small { flex-basis: 100%; font-size: .9375rem; line-height: 1.5; }
 .worth[hidden], select[hidden] { display: none; }
 
 /* A select that looks like the rest of the bracketed controls. */
@@ -181,7 +181,7 @@ img.face.catalogue { opacity: .85; }
 /* ---------- Map: the collection as nodes, free to drag ---------- */
 
 .map { display: flex; flex-wrap: wrap; gap: 1.5rem; }
-.map-key { flex-basis: 100%; margin: 0 0 -.75rem; font-size: .75rem; }
+.map-key { flex-basis: 100%; margin: -.75rem 0 0; font-size: .875rem; }   /* under the map */
 .map[hidden] { display: none; }
 .stage {
   flex: 999 1 32rem; min-width: 0; position: relative;
