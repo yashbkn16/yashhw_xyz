@@ -1,9 +1,12 @@
 // Live exchange rates, silver, and the maths of what pieces are worth.
 // Rates are relative to the rupee: rates.rates.USD = how many dollars one rupee buys.
 //
-// "Live" means daily: these free sources publish one set of rates a day (around midnight
-// UTC). Minute-by-minute rates need a paid API; for coins, a day is plenty. The page says
-// which day its rates are from, and how the total moved since the day before.
+// Live: currency rates come from Coinbase's public rate feed (no key, open to any site,
+// refreshed every minute or so); the page asks again every minute while it is open and
+// says the time of the rates it shows. Silver is not in that feed, so it, the day's
+// close and the "since yesterday" comparison come from a daily source (published once a
+// day, around midnight UTC). If the live feed fails, the daily rates are used and the
+// page says so.
 
 const upper = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k.toUpperCase(), v]));
 const iso = (d) => d.toISOString().slice(0, 10);
@@ -25,19 +28,47 @@ const SOURCES = [
   },
 ];
 
+// Live rates: units of each currency one rupee buys, as strings. Crypto codes are ignored
+// (only codes the collection uses are ever read).
+const LIVE = 'https://api.coinbase.com/v2/exchange-rates?currency=INR';
+async function live() {
+  try {
+    const d = await fetch(LIVE, { cache: 'no-store' }).then((r) => r.json());
+    const rates = Object.fromEntries(Object.entries(d.data?.rates ?? {}).map(([k, v]) => [k, +v]).filter(([, v]) => v > 0));
+    return rates.USD ? rates : null;
+  } catch { return null; }
+}
+
 const pretty = (day) => new Date(day + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 
 /** Today's rates, or null if every source is down (the pages then simply hide values).
- *  { rates, date: "15 Nov", day: "2026-11-15", before: { rates, date } | null } */
+ *  { rates, date: "15 Nov", day: "2026-11-15", live: Date | null, before: { rates, date } | null }
+ *  `live` is when the live rates were fetched; null means these are the daily rates. */
 export async function loadRates() {
+  const [today, now] = await Promise.all([daily_(), live()]);
+  if (!today && !now) return null;
+  const day = today?.day ?? iso(new Date());
+  const rates = { rates: { ...today?.rates, ...now, INR: 1 }, day, date: pretty(day), live: now ? new Date() : null };
+  // Compared with yesterday's close (or, with daily rates only, the day before those).
+  rates.before = await previous(now ? iso(new Date()) : day);
+  return rates;
+}
+
+/** Ask the live feed again; updates `rates` in place. True if anything changed. */
+export async function refreshRates(rates) {
+  const now = await live();
+  if (!now) return false;
+  const changed = Object.keys(now).some((k) => rates.rates[k] !== now[k]);
+  Object.assign(rates.rates, now, { INR: 1 });
+  rates.live = new Date();
+  return changed;
+}
+
+async function daily_() {
   for (const source of SOURCES) {
     try {
       const { rates, day } = await source();
-      if (rates?.USD) {
-        const now = { rates: { ...rates, INR: 1 }, day, date: pretty(day) };
-        now.before = await previous(day);
-        return now;
-      }
+      if (rates?.USD) return { rates, day };
     } catch {}
   }
   return null;

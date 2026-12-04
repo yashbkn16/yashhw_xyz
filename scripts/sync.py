@@ -34,6 +34,7 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "data" / "collection.json"
 CACHE = ROOT / "data" / "numista.json"
 PHOTOS = ROOT / "images" / "coins"
+CATALOGUE = ROOT / "images" / "catalogue"   # copies of Numista photos (credited)
 
 DATA_SOURCE = "418d88f4-1a2e-8173-a74a-000ba26fbcf3"  # "Coins & Notes" in Notion
 NOTION_VERSION = "2025-09-03"
@@ -537,6 +538,35 @@ def attach(entries, cache):
                 e["market"] = market
 
 
+def save_catalogue_photos(entries):
+    """Keep a copy of each Numista photo in images/catalogue/<type>-<side>.jpg and point
+    the entry at it (`local`). Since Dec 2026 Numista no longer lets other sites show its
+    images, so a link alone shows nothing. The credit stays with the picture.
+    A plain, honest request; if Numista refuses it, this run stops trying and the site
+    shows the outline (or a photo from data/photos.json) instead."""
+    refused = False
+    for e in entries:
+        n = e.get("numista") or {}
+        for side, p in (n.get("photos") or {}).items():
+            url = p.get("thumb") or ""
+            target = CATALOGUE / f"{n['id']}-{side}.jpg"
+            if not target.exists() and url and not refused:
+                try:
+                    req = urllib.request.Request(url, headers={"User-Agent": "yashw.xyz coin sync"})
+                    with urllib.request.urlopen(req, timeout=20) as r:
+                        body = r.read()
+                        if not r.headers.get("Content-Type", "").startswith("image/"):
+                            raise ValueError("not an image")
+                    CATALOGUE.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(body)
+                    time.sleep(0.25)
+                except Exception as err:   # 403, timeout, a page instead of a picture
+                    print(f"numista photos: not downloadable ({err}); skipping for this run")
+                    refused = True
+            if target.exists():
+                p["local"] = "/" + target.relative_to(ROOT).as_posix()
+
+
 # ---------------------------------------------------------------- main
 
 def main():
@@ -549,6 +579,7 @@ def main():
         save_photos(e)
     if key:
         enrich(entries, key)
+    save_catalogue_photos(entries)
     for e in entries:
         e.pop("numista_id", None)
 
