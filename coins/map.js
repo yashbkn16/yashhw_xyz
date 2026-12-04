@@ -583,7 +583,7 @@ export function mountMap(root, { pieceUrl, total, esc, plural, pieces, decade, s
       return;
     }
     const e = selected.e;
-    const pic = picture(e, 0);
+    const pic = picture(e, 0) ?? picture(e, 1);   // the back, if only the back has a picture
     panel.innerHTML = `
       ${pic ? `<img class="panel-pic${e.kind === 'note' ? ' note' : ''}" src="${esc(pic.src)}" alt="">` : ''}
       <p class="mono dim">${esc([e.country, e.era, e.kind].filter(Boolean).join(' · '))}</p>

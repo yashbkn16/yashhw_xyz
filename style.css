@@ -161,8 +161,8 @@ summary small { font-family: var(--mono); opacity: .55; }
 /* ---------- Single piece ---------- */
 
 .sides { display: flex; gap: 2rem; margin: 2rem 0; }
-.sides .face { width: 9rem; height: 9rem; }
-.note .sides .face { width: 13rem; height: 6.5rem; }
+.sides .face { width: 9rem; height: auto; aspect-ratio: 1; min-width: 0; flex: 0 1 auto; }
+.note .sides .face { width: 13rem; aspect-ratio: 2; }   /* both sides shrink together on narrow phones */
 dl { display: grid; grid-template-columns: 7rem 1fr; gap: .25rem 1rem; margin: 1.5rem 0; }
 dt { font-family: var(--mono); font-size: .8125rem; opacity: .55; padding-top: .125rem; }
 dd { margin: 0; }

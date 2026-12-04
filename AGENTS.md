@@ -92,6 +92,9 @@ coins/money.js          exchange rates, face-value maths, currency → Wikipedia
 data/collection.json    the collection. WRITTEN BY THE SYNC. Never edit by hand.
 data/numista.json       sync cache: Numista matches, type facts, issuer codes
 images/coins/           owner's own photos, downloaded from Notion by the sync (created on first photo)
+images/catalogue/       copies of Numista photos, saved by the sync when Numista allows it (credited)
+images/commons/         free-licensed photos from Wikimedia Commons, chosen and checked by hand
+data/photos.json        which Commons photo shows which type, with author, licence and source page
 scripts/sync.py         Notion (+ Numista) → data/; standard library only
 .github/workflows/sync.yml  runs the sync daily at 00:30 UTC (06:00 IST) and on demand
 style.css               all styles; colours and fonts are the four variables at the top
@@ -252,11 +255,24 @@ the owner's words: *make no mistakes*. An outline beats a wrong photo.)
   matcher: India "8 Anna 1921" (8 annas George V were struck only 1919–1920; probably a
   ½ rupee 1921) and India "½ Anna 1939, East India Company" (the Company's coins end in
   the 1850s; a 1939 ½ anna is George VI).
-- Photos from Numista are **linked, not copied**, and always shown with the
-  contributor's credit. Own photos from Notion always take precedence.
-  Only Numista's 180 px thumbnails can be used: the full-size files answer 403 and
-  send `Cross-Origin-Resource-Policy: same-origin`, so browsers block them on this site.
-  A picture that fails to load falls back to the outline (`onerror` in `coins.js`).
+- **Photos are served from this site only** (Dec 2026). Numista used to allow its 180 px
+  thumbnails to be shown on other sites; in early Dec 2026 it started sending
+  `Cross-Origin-Resource-Policy: same-origin` on them too, and every catalogue photo on the
+  site went blank. The owner then decided to keep copies (credit always shown):
+  - `save_catalogue_photos()` in the sync downloads each type's thumbnail once into
+    `images/catalogue/<type>-<front|back>.jpg` and sets `local` on it. A plain request
+    with an honest User-Agent; Numista currently answers 403 to non-browser clients too, so
+    on the first refusal the run stops trying (no workaround: do not disguise the request).
+  - `data/photos.json` + `images/commons/`: photos from **Wikimedia Commons** (all
+    free-licensed: public domain, CC, GODL-India, ECB), found through Wikipedia's currency,
+    coin and banknote articles and **checked by eye** against the row (denomination,
+    subject, years, Numista's design text). Same type as the piece, never merely the same
+    value: a 1965 cupro-nickel 5 paise is not a 1967 aluminium one. Unsure → not used.
+    Each entry stores `file`, `credit` (author), `licence`, `source` (Commons page),
+    `title`. The piece page shows "photo: author, licence, via Wikimedia Commons".
+    Commons serves only standard thumbnail widths (e.g. 250, 330, 500 px) and throttles
+    hard (429): download slowly, one at a time, never a page of non-standard thumbnails.
+  - Own photos from Notion always take precedence over both.
 
 **Secrets** (GitHub → Settings → Secrets and variables → Actions):
 `NOTION_TOKEN` (read-only Notion integration `yashhw-sync`, connected to the database)
@@ -269,8 +285,9 @@ Mac, Python lacks CA certificates; prefix with `SSL_CERT_FILE=/etc/ssl/cert.pem`
 
 **`coins.js`** loads the data and today's rates in parallel, then:
 - *Coins page*: summary line (coins · notes · countries · year span), the collection's
-  face value at live rates with a currency picker, a line saying which day's rates these
-  are and how the total moved since the day before, a line "to a collector: …" summing
+  face value at live rates with a currency picker, a line saying "live exchange rates, as of
+  HH:MM" (or which day, if only daily rates loaded) and how the total moved since yesterday;
+  the total and time refresh in place every minute while the tab is visible, a line "to a collector: …" summing
   catalogue estimates and silver for the pieces that have them, controls, then the map or list.
   Controls: `[map] [list]` (map is the default), `[all] [coins] [notes]`,
   `[by country] [by decade]`.
@@ -280,20 +297,23 @@ Mac, Python lacks CA certificates; prefix with `SSL_CERT_FILE=/etc/ssl/cert.pem`
   subject, a facts list (year, held, face value, worth today, to a collector, silver), owner's notes, and a closed
   `[about this coin]` section that loads only when opened: Numista facts (from the data)
   plus a currency history paragraph fetched live from Wikipedia's REST summary API.
-- Pictures (`picture()`): own photo → Numista photo with credit → empty outline.
-  Outlines keep the layout identical with or without photos.
+- Pictures (`picture()`): own photo → Commons photo (`data/photos.json`, merged in as
+  `e.saved`) → saved Numista photo (`numista.photos.*.local`) → empty outline. Nothing is
+  loaded from other sites. Outlines keep the layout identical with or without photos.
 - The chosen currency is remembered in `localStorage` (`currency`).
 
 **`money.js`**
-- Rates are relative to INR, from the keyless daily currency API (fawazahmed0):
-  `latest.currency-api.pages.dev/v1/currencies/inr.json`, then its jsDelivr mirror, then
-  `open.er-api.com/v6/latest/INR`. It includes silver (`XAG`, troy oz per rupee) and an
-  archive by date (`<YYYY-MM-DD>.currency-api.pages.dev`), used for "since yesterday".
-  If every source fails, values are simply hidden.
-- **"Live" means daily.** All these sources publish once a day. Most of the face value is
-  in Asian currencies shown in rupees, so the total moves by a rupee or so a day; the page
-  says the date and the change so nobody thinks it is stuck. Minute-level rates need a paid
-  API and were rejected (decisions log).
+- Rates are relative to INR. **Live** currency rates from Coinbase's public feed
+  (`api.coinbase.com/v2/exchange-rates?currency=INR`: no key, open CORS, every currency
+  held, updated about every minute); `refreshRates()` asks again each minute. Silver (`XAG`),
+  the day's date and the archive for "since yesterday" come from the keyless daily currency
+  API (fawazahmed0): `latest.currency-api.pages.dev`, then its jsDelivr mirror, then
+  `open.er-api.com/v6/latest/INR`; the archive is read from jsDelivr only (the pages.dev
+  archive answers a missing day without CORS headers, which logs an error).
+  If the live feed fails the daily rates are used and the page says "updated daily"; if
+  everything fails, values are hidden.
+- Most of the face value is in rupees and Asian currencies, so the total moves by a few
+  rupees a day; the page shows the time of the rates and the change since yesterday.
 - `market()` converts the sync's rupee estimate; `silverGrams()`/`melt()` value the silver
   from the catalogue composition ("Silver (.500)") and weight at today's silver price, sure
   matches only ("nickel silver" has none); `collectorValue()` = the higher of the two.
@@ -417,6 +437,10 @@ split big countries by decade, show piece labels on hover only, and draw on one 
   catalogue fits, e.g. an unconfirmed banknote design); run the workflow. Banknote titles
   on Numista rarely name the design, so undated notes are the likeliest wrong matches:
   check their obverse/reverse text in `data/collection.json` against the row's Subject.
+- *Add a photo found online*: only free-licensed (Wikimedia Commons), only after checking
+  it is the same type. Save a standard-width rendition (500 px) as
+  `images/commons/<entry id>-<front|back>.<ext>` and add its `file`, `credit`, `licence`,
+  `source`, `title` to `data/photos.json` under the entry id. Never Numista or shop photos.
 - *Update the CV*: edit `cv/index.html`; titles and dates only.
 - *Replace the resume*: overwrite `yash-jain-resume.pdf`. Warn the owner if the new PDF
   contains a phone number or other private details, since it is public.
@@ -471,8 +495,12 @@ split big countries by decade, show piece labels on hover only, and draw on one 
 - Notion is the master copy for coins; the site never writes to Notion.
 - One entry per type with a count, not one per coin.
 - Map is the default coins view; list is the alternative.
-- Face value uses daily rates; "real time" means daily. Paid minute-level APIs were rejected.
-- Catalogue facts and photos come from Numista (credited), currency history from
-  Wikipedia. Facts are not written by the agent from memory.
+- Face value uses live rates (Coinbase's free public feed, Dec 2026, at the owner's request;
+  before that, daily rates). Paid APIs were rejected.
+- Catalogue facts come from Numista, currency history from Wikipedia. Facts are not
+  written by the agent from memory.
+- Photos are kept in the site, not linked (Dec 2026, after Numista blocked other sites):
+  copies of Numista's (if it allows the download) and free-licensed Wikimedia Commons
+  photos, always credited. Requests are never disguised to get past a refusal.
 - impeccable.style was evaluated and not adopted: it is an agent design-skill pack with
   hooks, and the site is already deliberately minimal.

@@ -3,9 +3,10 @@
 //   /coins/piece/  → one type, ?id=…, with catalogue facts on request
 // One entry in the data is one *type* (e.g. "1 Baht · Rama IX") with a count.
 
-import { loadRates, worth, money, currencies, currencyArticle, collectorValue, market, melt, silverGrams } from './money.js';
+import { loadRates, refreshRates, worth, money, currencies, currencyArticle, collectorValue, market, melt, silverGrams } from './money.js';
 
 const DATA = '/data/collection.json';
+const SAVED = '/data/photos.json';   // photos found elsewhere (Wikimedia Commons), kept in /images/commons/
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 export const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -18,23 +19,33 @@ const pieceUrl = (e) => `/coins/piece/?id=${encodeURIComponent(e.id)}`;
 
 // Which picture to show for side n (0 = front, 1 = back), in order of preference:
 //   1. your own photo, attached in Notion and saved by the sync
-//   2. Numista's catalogue photo, linked with its credit
-//   3. nothing: an outline in the same place, so the layout never shifts
+//   2. a free-licensed photo of this very type, saved in the site (data/photos.json)
+//   3. Numista's catalogue photo, saved in the site by the sync, with its credit
+//   4. nothing: an outline in the same place, so the layout never shifts
+// Every picture is served from this site: Numista stopped letting other sites show its
+// images in Dec 2026, so nothing is loaded from elsewhere.
 export function picture(e, n = 0) {
   if (e.photos?.[n]) return { src: e.photos[n] };
-  const side = e.numista?.photos?.[n ? 'back' : 'front'];
-  // Numista refuses its full-size files to other sites, so its 180px version is used everywhere.
-  return side ? { src: side.thumb, credit: side.credit ?? 'Numista', numista: true } : null;
+  const which = n ? 'back' : 'front';
+  const saved = e.saved?.[which];
+  if (saved) return { src: saved.file, credit: saved.credit, licence: saved.licence, source: saved.source };
+  const side = e.numista?.photos?.[which];
+  return side?.local ? { src: side.local, credit: side.credit ?? 'Numista', numista: true } : null;
 }
-const face = (e, n = 0) => {
-  const p = picture(e, n);
+// A tile shows the front, or the back when only the back has a picture.
+export const cover = (e) => picture(e, 0) ?? picture(e, 1);
+const face = (e, n = 0, p = picture(e, n)) => {
   return p
     // If a picture fails to load, fall back to the outline rather than a broken image.
     ? `<img class="face${p.numista ? ' catalogue' : ''}" src="${esc(p.src)}" alt="${esc(e.denomination)}, ${n ? 'back' : 'front'}" loading="lazy" onerror="this.outerHTML='<span class=&quot;face&quot;></span>'">`
     : `<span class="face"></span>`;
 };
 
-const [collection, rates] = await Promise.all([fetch(DATA).then((r) => r.json()), loadRates()]);
+const [collection, rates, saved] = await Promise.all([
+  fetch(DATA).then((r) => r.json()), loadRates(),
+  fetch(SAVED).then((r) => (r.ok ? r.json() : {})).catch(() => ({})),
+]);
+for (const e of collection) if (saved[e.id]) e.saved = saved[e.id];
 
 // Which currency values are shown in; remembered per visitor.
 let shownIn = 'INR';
@@ -69,18 +80,23 @@ function listPage() {
     `${plural(coins, 'coin')} · ${plural(pieces(collection) - coins, 'note')} · ` +
     `${new Set(collection.map((e) => e.country)).size} countries · ${span(yearsOf(collection))}`;
 
-  // The whole collection at face value, at today's rates. Hidden if rates can't load.
-  function showWorth() {
+  // The whole collection at face value, at live rates. Hidden if rates can't load.
+  // `quiet`: a minute's refresh changes the number in place, without the roll.
+  function showWorth(quiet = false) {
     if (!rates) return;
     // The number rolls through digits as it appears, and again when the currency changes.
     const t = document.getElementById('worth-total');
-    if (window.scrambleTo) window.scrambleTo(t, total(collection)); else t.textContent = total(collection);
+    if (quiet || !window.scrambleTo) { clearInterval(t.timer); t.dataset.text = t.textContent = total(collection); }
+    else window.scrambleTo(t, total(collection));
     document.getElementById('worth').hidden = false;
-    // Rates are daily: say which day, and how the total moved since the day before.
+    // Say how fresh the rates are, and how the total moved since the day before.
     const change = rates.before && sum(collection) - sum(collection, rates.before);
     const moved = change == null ? '' : Math.abs(change) < 0.005 ? ` · unchanged since ${rates.before.date}`
       : ` · ${change > 0 ? '+' : '−'}${money(Math.abs(change), shownIn)} since ${rates.before.date}`;
-    document.getElementById('worth-note').textContent = `face value of everything here · rates of ${rates.date}, updated daily${moved}`;
+    const when = rates.live
+      ? `live exchange rates, as of ${rates.live.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+      : `rates of ${rates.date}, updated daily`;
+    document.getElementById('worth-note').textContent = `face value of everything here · ${when}${moved}`;
     // Above face value: catalogue estimates and silver, for the pieces that have them.
     const valued = collection.filter((e) => collectorValue(e, rates, shownIn));
     const extra = document.getElementById('worth-collector');
@@ -92,6 +108,13 @@ function listPage() {
   }
   showWorth();
   currencyPicker(() => { showWorth(); draw(); });
+  // Live: ask for fresh rates every minute while the page is in view; the total and the
+  // time change in place. Nothing is asked while the tab is hidden.
+  if (rates) setInterval(async () => {
+    if (document.hidden) return;
+    await refreshRates(rates);
+    showWorth(true);
+  }, 60_000);
 
   // Each button sets one key of `state` and redraws.
   document.querySelectorAll('.controls button').forEach((btn) => {
@@ -136,7 +159,7 @@ function listPage() {
   function tile(e) {
     const sub = state.group === 'country' ? (e.minted || span(e.years ?? []) || '—') : e.country;
     return `<a href="${pieceUrl(e)}" class="${e.kind === 'coin' ? '' : 'note'}">
-      ${face(e)}${esc(e.denomination)}${e.count > 1 ? ` <small>×${e.count}</small>` : ''}<small>${esc(sub)}</small></a>`;
+      ${face(e, 0, cover(e))}${esc(e.denomination)}${e.count > 1 ? ` <small>×${e.count}</small>` : ''}<small>${esc(sub)}</small></a>`;
   }
 
   draw();
@@ -195,18 +218,31 @@ function piecePage() {
   draw();
 }
 
-// Numista photos are other collectors' work: name them under the pictures.
+// Photos are other people's work: name them, and their licence, under the pictures.
 function credit(e) {
-  const shown = [0, 1].map((n) => picture(e, n)).filter((p) => p?.numista);
-  if (!shown.length) return '';
-  const names = [...new Set(shown.map((p) => p.credit))].join(', ');
+  const shown = [0, 1].map((n) => picture(e, n)).filter(Boolean);
+  const free = shown.filter((p) => p.source);
+  // One line per author and licence; a line links each of its files.
+  const by = new Map();
+  for (const p of free) {
+    const k = `${p.credit}|${p.licence}`;
+    if (!by.has(k)) by.set(k, { ...p, links: [] });
+    if (!by.get(k).links.includes(p.source)) by.get(k).links.push(p.source);
+  }
+  const lines = [...by.values()].map((p) => `${p.links.length > 1 ? 'photos' : 'photo'}: ${esc(p.credit)}, ${
+    p.links.map((u, i) => `<a href="${esc(u)}">${i ? '[2]' : esc(p.licence)}</a>`).join(' ')}, via Wikimedia Commons`);
   const n = e.numista;
+  const fromNumista = shown.filter((p) => p.numista);
+  if (!n) return lines.length ? `<p class="mono dim credit">${lines.join('<br>')}</p>` : '';
+  const names = [...new Set(fromNumista.map((p) => p.credit))].join(', ');
   // When several catalogue types could be this one, say so and link the others.
   const closest = n.match === 'closest'
     ? `<br>closest catalogue type: <a href="${esc(n.url)}">${esc(n.title)}</a> (${esc(n.years ?? '')})${n.others?.length
         ? `; could also be ${n.others.map((o) => `<a href="${esc(o.url)}">${esc(o.title)}</a> (${esc(o.years)})`).join(', ')}` : ''}`
     : '';
-  return `<p class="mono dim credit">photos: ${esc(names)} via <a href="${esc(n.url)}">Numista</a>${closest}</p>`;
+  if (fromNumista.length) lines.push(`photos: ${esc(names)} via <a href="${esc(n.url)}">Numista</a>`);
+  else if (n.match === 'closest') lines.push(`catalogue: <a href="${esc(n.url)}">Numista</a>`);
+  return lines.length || closest ? `<p class="mono dim credit">${lines.join('<br>')}${closest}</p>` : '';
 }
 
 // "About this coin": the catalogue entry from Numista (saved by the sync),
