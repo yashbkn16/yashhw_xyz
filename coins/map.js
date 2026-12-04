@@ -13,6 +13,9 @@ const SPLIT = 25;          // a country with more types than this opens into sub
 const CELL = 90;           // spatial grid: nodes only push against near neighbours
 const THRESHOLD = 4;       // px a press may wander and still count as a click
 const MAXV = 12;           // px per frame: the fastest anything may move (in the solver)
+const GROW = 1.3;
+// Phones lift a node with a held finger (a swipe scrolls); a mouse just drags.
+const dragHint = matchMedia('(hover: none)').matches ? 'hold to drag' : 'drag anything';          // an open country is drawn this much bigger, its contents around it
 const HOLD = 260;          // ms a finger must rest on a node before it lifts to be dragged
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 // Easing: out (decelerate), back (a small overshoot, like a spring), in (accelerate away).
@@ -89,8 +92,8 @@ export function mountMap(root, { pieceUrl, total, esc, plural, pieces, decade, s
     drawRegions();
     // One line on how to read the map, so the arrangement explains itself.
     root.querySelector('.map-key').textContent = by === 'country'
-      ? 'laid out like a world map: countries gather by region · a bigger circle means more pieces · ○ coin  ▭ note · tap a country to open it, drag anything'
-      : 'decades run left to right · a bigger circle means more pieces · ○ coin  ▭ note · tap a decade to open it, drag anything';
+      ? `laid out like a world map: countries gather by region · a bigger circle means more pieces · ○ coin  ▭ note · tap a country to open it, anywhere else to close · ${dragHint}`
+      : `decades run left to right · a bigger circle means more pieces · ○ coin  ▭ note · tap a decade to open it, anywhere else to close · ${dragHint}`;
     draw();
     showPanel();
     // Entrance: everything is solved in place, then the countries pop up in a sweep from
@@ -188,6 +191,9 @@ export function mountMap(root, { pieceUrl, total, esc, plural, pieces, decade, s
   }
 
   const isOpen = (n) => open.has(n.id);
+  // Size on screen: an open country grows (GROW); everything else is its own size.
+  const grow = (n) => (n.kind === 'hub' && open.has(n.id) ? GROW : 1);
+  const R = (n) => n.r * grow(n);
   function shown(n) {
     if (n.kind === 'hub') return true;
     if (n.kind === 'sub') return isOpen(n.parent);
@@ -213,7 +219,7 @@ export function mountMap(root, { pieceUrl, total, esc, plural, pieces, decade, s
     for (const n of vis) {
       if (n.kind === 'hub') continue;
       const p = n.parent, dx = n.x - p.x, dy = n.y - p.y, d = Math.hypot(dx, dy) || 1;
-      const f = (d - (p.r + n.r + 10 + Math.sqrt(p.items.length) * 6)) * 0.03;
+      const f = (d - (R(p) + n.r + 10 + Math.sqrt(p.items.length) * 6)) * 0.03;
       n.vx -= (dx / d) * f; n.vy -= (dy / d) * f;
     }
     // Spatial grid with numeric keys (string keys were most of the solver's time).
@@ -240,7 +246,7 @@ export function mountMap(root, { pieceUrl, total, esc, plural, pieces, decade, s
               ? reach(n) + reach(m) + 6  // sub-groups: their names and tap areas never overlap
               : n.kind === 'type' && m.kind === 'type'
                 ? 2 * TAP + 2            // coins: 40px tap areas never overlap
-                : n.r + m.r + 4;
+                : R(n) + R(m) + 4;
           if (d < CELL) {
             const f = Math.min(40 / (d * d) + (d < min ? (min - d) * 0.1 : 0), 3); // capped: no flinging
             n.vx += (dx / d) * f; n.vy += (dy / d) * f;
@@ -279,22 +285,31 @@ export function mountMap(root, { pieceUrl, total, esc, plural, pieces, decade, s
     alpha = 1;
     // Nobody watches these steps, so it cools faster than it could on screen (×0.94).
     for (let i = 0; i < 400; i++) { const moved = step(vis); alpha *= 0.94; if (moved < 0.05 && i > 12) break; }
-    // Fast cooling can leave neighbouring coins a pixel or three closer than their 40px tap
-    // areas allow; a few direct nudges settle that exactly.
-    const coins = vis.filter((n) => n.kind === 'type');
+    // Fast cooling can leave things a few pixels closer than they may be: coins closer than
+    // their 40px tap areas, sub-groups touching each other or their (enlarged) country.
+    // A few direct nudges settle that exactly; a country itself never moves here.
+    const inner = vis.filter((n) => n.kind !== 'hub');
+    const need = (a, b) => a.kind === 'type' && b.kind === 'type' ? 2 * TAP + 2
+      : a.kind === 'sub' && b.kind === 'sub' ? reach(a) + reach(b) + 6 : a.r + b.r + 8;
     for (let pass = 0; pass < 16; pass++) {
       let ok = true;
-      for (let i = 0; i < coins.length; i++) for (let j = i + 1; j < coins.length; j++) {
-        const a = coins[i], b = coins[j], dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 0.01;
-        const gap = 2 * TAP + 2 - d;
-        if (gap <= 0) continue;
-        ok = false;
-        const ux = dx / d, uy = dy / d;
-        a.x -= ux * gap / 2; a.y -= uy * gap / 2; b.x += ux * gap / 2; b.y += uy * gap / 2;
+      for (let i = 0; i < inner.length; i++) {
+        const a = inner[i], h = topOf(a);
+        // Clear of its own country's circle (and label).
+        let dx = a.x - h.x, dy = a.y - h.y, d = Math.hypot(dx, dy) || 0.01, gap = R(h) + a.r + 8 - d;
+        if (gap > 0) { ok = false; a.x += (dx / d) * gap; a.y += (dy / d) * gap; }
+        for (let j = i + 1; j < inner.length; j++) {
+          const b = inner[j];
+          dx = b.x - a.x; dy = b.y - a.y; d = Math.hypot(dx, dy) || 0.01; gap = need(a, b) - d;
+          if (gap <= 0) continue;
+          ok = false;
+          a.x -= (dx / d) * gap / 2; a.y -= (dy / d) * gap / 2; b.x += (dx / d) * gap / 2; b.y += (dy / d) * gap / 2;
+        }
       }
+      for (const n of inner) { n.x = Math.min(W - 16, Math.max(16, n.x)); n.y = Math.min(H - n.r - 16, Math.max(n.r + 4, n.y)); }
       if (ok) break;
     }
-    vis.forEach((n, i) => { n.tx = n.x; n.ty = n.y; n.ts = 1; [n.x, n.y] = was[i]; n.fx = n.x; n.fy = n.y; n.fs = n.s; n.delay = 0; });
+    vis.forEach((n, i) => { n.tx = n.x; n.ty = n.y; n.ts = grow(n); [n.x, n.y] = was[i]; n.fx = n.x; n.fy = n.y; n.fs = n.s; n.delay = 0; });
     // Nodes on their way out fold back into their country.
     for (const n of live()) if (n.leaving) Object.assign(n, { fx: n.x, fy: n.y, fs: n.s, tx: topOf(n).tx ?? topOf(n).x, ty: topOf(n).ty ?? topOf(n).y, ts: 0.3, delay: 0 });
   }
@@ -319,7 +334,7 @@ export function mountMap(root, { pieceUrl, total, esc, plural, pieces, decade, s
     if (!anim) return;
     anim = null;
     for (const n of live()) if (n.leaving) { n.leaving = false; n.el.remove(); n.edge?.remove(); n.s = 1; }
-    for (const n of live()) n.s = 1;
+    for (const n of live()) n.s = grow(n);
     render();
   }
   function loop(t) {
@@ -438,7 +453,7 @@ export function mountMap(root, { pieceUrl, total, esc, plural, pieces, decade, s
   function render() {
     for (const n of live()) {
       const s = n.s ?? 1;
-      n.el.setAttribute('transform', `translate(${n.x.toFixed(1)},${n.y.toFixed(1)})${s < 0.999 ? ` scale(${s.toFixed(3)})` : ''}`);
+      n.el.setAttribute('transform', `translate(${n.x.toFixed(1)},${n.y.toFixed(1)})${Math.abs(s - 1) > 0.001 ? ` scale(${s.toFixed(3)})` : ''}`);
       if (n.edge) {
         n.edge.setAttribute('x1', n.parent.x.toFixed(1)); n.edge.setAttribute('y1', n.parent.y.toFixed(1));
         n.edge.setAttribute('x2', n.x.toFixed(1)); n.edge.setAttribute('y2', n.y.toFixed(1));
@@ -485,7 +500,7 @@ export function mountMap(root, { pieceUrl, total, esc, plural, pieces, decade, s
     svg.classList.remove('dragging');
     if (d.moved) {
       // Spring home with a little overshoot.
-      for (const m of d.group) Object.assign(m, { fx: m.x, fy: m.y, fs: m.s, tx: m.ox, ty: m.oy, ts: 1, delay: 0 });
+      for (const m of d.group) Object.assign(m, { fx: m.x, fy: m.y, fs: m.s, tx: m.ox, ty: m.oy, ts: grow(m), delay: 0 });
       tween(d.group, 620, back);
     } else if (tap) choose(d.node);
   }
@@ -514,6 +529,9 @@ export function mountMap(root, { pieceUrl, total, esc, plural, pieces, decade, s
     release(true);
   });
   let pressed = false;
+  // Every new press starts clean. (A mouse press on a node may produce no click at all,
+  // since pointer capture moves the release; the flag must not then eat the next click.)
+  svg.addEventListener('pointerdown', () => { pressed = false; }, true);
   // The browser or OS took the gesture over (a scroll, a system swipe, a call): end cleanly,
   // without treating it as a tap, so nothing is left frozen mid-air.
   const cancel = (ev) => { if (drag && drag.id === ev.pointerId) release(false); };
@@ -521,13 +539,25 @@ export function mountMap(root, { pieceUrl, total, esc, plural, pieces, decade, s
   svg.addEventListener('lostpointercapture', cancel);
   svg.addEventListener('click', (ev) => {
     if (pressed) { pressed = false; return; }
-    if (ev.target === svg && selected) { selected = null; showPanel(); paint(); }  // empty space clears
+    if (!ev.target.closest('.node')) collapse();   // empty space (or a line, a region name) closes
   });
+  document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') collapse(); });
 
   function choose(n) {
     if (n.kind === 'type') selected = n;
     else if (selected === n && open.has(n.id)) { open.delete(n.id); selected = n.kind === 'sub' ? n.parent : null; } // second click closes
-    else { open.add(n.id); if (n.kind === 'sub') open.add(n.parent.id); selected = n; }
+    else {
+      // One country open at a time: opening another closes the rest (and their sub-groups).
+      const country = topOf(n);
+      for (const id of [...open]) if (topOf(nodes.get(id)) !== country) open.delete(id);
+      open.add(n.id); if (n.kind === 'sub') open.add(n.parent.id); selected = n;
+    }
+    draw(); showPanel(); settle(); paint();
+  }
+  // Close everything: a tap anywhere on the map that is not a node, or Escape.
+  function collapse() {
+    if (!open.size && !selected) return;
+    open.clear(); selected = null;
     draw(); showPanel(); settle(); paint();
   }
 
@@ -535,7 +565,7 @@ export function mountMap(root, { pieceUrl, total, esc, plural, pieces, decade, s
   function showPanel() {
     if (!selected) {
       panel.innerHTML = `<p class="mono dim">${hubs.length} ${group === 'country' ? 'countries' : 'decades'}</p>
-        <p>Pick one on the map to open it. Drag anything.</p>`;
+        <p>Pick one on the map to open it; tap anywhere else on the map to close it.</p>`;
       return;
     }
     if (selected.kind !== 'type') {
@@ -577,7 +607,7 @@ export function mountMap(root, { pieceUrl, total, esc, plural, pieces, decade, s
       lastW = width;
       // Next frame: re-packing may resize the stage, which must not happen inside this callback.
       // Laid out again at once, without animation: a rotated phone should just look right.
-      requestAnimationFrame(() => { layoutHomes(); drawRegions(); solve(); for (const n of live()) Object.assign(n, { x: n.tx ?? n.x, y: n.ty ?? n.y, s: 1 }); anim = null; render(); });
+      requestAnimationFrame(() => { layoutHomes(); drawRegions(); solve(); for (const n of live()) Object.assign(n, { x: n.tx ?? n.x, y: n.ty ?? n.y, s: grow(n) }); anim = null; render(); });
     }
     // A new height alone is the stage growing to fit the layout: nothing to redo.
   }).observe(svg);
