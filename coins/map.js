@@ -1,6 +1,9 @@
 // The map view of the coins page: every type as a node, gathered around its
-// country (and countries around their region), free to drag, quiet until opened.
-// No library: a small spring simulation that stops itself once things settle.
+// country (and countries around their region), quiet until opened.
+// No library. A small spring simulation decides where things go, but it runs out of
+// sight, to completion, in one go (solve()); what you see is each node gliding from where
+// it was to where it belongs on an eased curve (tween()). That is what makes it smooth:
+// no jostling, no slow crawl at the end, and the same short motion on every phone.
 //
 // Levels: region anchor (unlabelled) → country hub → (sub-group for big countries) → type.
 // Under "by decade" the hubs are decades laid out left to right instead.
@@ -9,7 +12,13 @@ const NS = 'http://www.w3.org/2000/svg';
 const SPLIT = 25;          // a country with more types than this opens into sub-groups first
 const CELL = 90;           // spatial grid: nodes only push against near neighbours
 const THRESHOLD = 4;       // px a press may wander and still count as a click
-const MAXV = 12;           // px per frame: the fastest anything may move
+const MAXV = 12;           // px per frame: the fastest anything may move (in the solver)
+const HOLD = 260;          // ms a finger must rest on a node before it lifts to be dragged
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+// Easing: out (decelerate), back (a small overshoot, like a spring), in (accelerate away).
+const out = (p) => 1 - (1 - p) ** 3;
+const back = (p) => 1 + 2.4 * (p - 1) ** 3 + 1.4 * (p - 1) ** 2;
+const inn = (p) => p * p;
 // Where each region gathers, as a fraction of the stage: roughly its place on a world map,
 // so the layout explains itself (Americas west, Europe north, Asia east, Oceania south-east).
 const REGION_AT = {
@@ -24,7 +33,6 @@ const REGION_AT_TALL = {
 const REGIONS = Object.keys(REGION_AT);
 // Long names take a lot of room on a phone; these short forms are universally read.
 const SHORT_NAMES = { 'United Arab Emirates': 'UAE', 'United Kingdom': 'UK', 'United States': 'USA', 'European Union': 'EU', 'New Zealand': 'NZ' };
-const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 export function mountMap(root, { pieceUrl, total, esc, plural, pieces, decade, span, picture }) {
   root.innerHTML = `
@@ -38,7 +46,7 @@ export function mountMap(root, { pieceUrl, total, esc, plural, pieces, decade, s
   // Start from the real size so the first layout already fits the screen.
   let { width: W, height: H } = svg.getBoundingClientRect();
   W ||= 800; H ||= 600;
-  let group = 'country', items = [], frame = 0, drag = null, selected = null;
+  let group = 'country', items = [], frame = 0, drag = null, selected = null, anim = null;
   // Nodes shrink on small screens (a phone is ~0.6 of a laptop), never grow past 1.
   const scale = () => Math.max(0.6, Math.min(1, Math.min(W, H) / 700));
   let hubs = [], subs = [], nodes = new Map(), hubCount = 1;
@@ -85,11 +93,16 @@ export function mountMap(root, { pieceUrl, total, esc, plural, pieces, decade, s
       : 'decades run left to right · a bigger circle means more pieces · ○ coin  ▭ note · tap a decade to open it, drag anything';
     draw();
     showPanel();
-    wake();
+    // Entrance: everything is solved in place, then the countries pop up in a sweep from
+    // west to east, like the map being drawn.
+    solve();
+    for (const n of live()) Object.assign(n, { fx: n.tx, fy: n.ty, fs: 0, ts: 1, delay: (n.tx / W) * 380 });
+    tween(live(), 460, back);
+    paint();
   }
 
   function node(n) {
-    Object.assign(n, { vx: 0, vy: 0 });
+    Object.assign(n, { vx: 0, vy: 0, s: 1 });
     nodes.set(n.id, n);
     return n;
   }
@@ -153,6 +166,10 @@ export function mountMap(root, { pieceUrl, total, esc, plural, pieces, decade, s
     }
     const need = Math.ceil(Math.max(...boxes.map((b) => b.cy + b.h / 2)) + 8);
     stage.style.height = need > baseH ? `${need}px` : '';   // grow only when the map needs it
+    // The solver needs the new height now (the ResizeObserver only reports it a frame later),
+    // or it would squeeze the lower regions into the old one.
+    H = Math.max(baseH, need);
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
     for (const b of boxes) {
       let y = b.cy - b.h / 2 + TITLE;   // rows of countries under the region's name
       for (const row of b.rows) {
@@ -188,8 +205,7 @@ export function mountMap(root, { pieceUrl, total, esc, plural, pieces, decade, s
 
   // Springs pull nodes to their parent (hubs to their anchor), nearby pairs
   // push apart, velocity is damped. The loop sleeps once nothing moves.
-  function step() {
-    const vis = visible();
+  function step(vis = visible()) {
     for (const h of hubs) {
       const a = anchor(h), k = group === 'country' ? 0.08 : 0.02;
       h.vx += (a.x - h.x) * k; h.vy += (a.y - h.y) * k;
@@ -200,15 +216,17 @@ export function mountMap(root, { pieceUrl, total, esc, plural, pieces, decade, s
       const f = (d - (p.r + n.r + 10 + Math.sqrt(p.items.length) * 6)) * 0.03;
       n.vx -= (dx / d) * f; n.vy -= (dy / d) * f;
     }
-    const grid = new Map();
+    // Spatial grid with numeric keys (string keys were most of the solver's time).
+    const grid = new Map(), key = (cx, cy) => cx * 4096 + cy;
     for (const n of vis) {
-      const k = `${Math.floor(n.x / CELL)},${Math.floor(n.y / CELL)}`;
+      const k = key(Math.floor(n.x / CELL), Math.floor(n.y / CELL));
       (grid.get(k) ?? grid.set(k, []).get(k)).push(n);
     }
     for (const n of vis) {
       const cx = Math.floor(n.x / CELL), cy = Math.floor(n.y / CELL);
       for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
-        for (const m of grid.get(`${cx + i},${cy + j}`) ?? []) {
+        const cell = grid.get(key(cx + i, cy + j));
+        if (cell) for (const m of cell) {
           if (m === n) continue;
           const dx = n.x - m.x, dy = n.y - m.y, d = Math.max(Math.hypot(dx, dy), 1);
           if (group === 'country' && n.kind === 'hub' && m.kind === 'hub') continue;   // packed: homes never overlap
@@ -247,21 +265,82 @@ export function mountMap(root, { pieceUrl, total, esc, plural, pieces, decade, s
     }
     return moved;
   }
-  // Cooling: after any change, movement fades out over ~2 s and the loop stops, even if
-  // forces never quite balance (nodes pressed against a wall, a crowded country).
-  // Dragging keeps it hot; every change reheats it.
+  // Cooling: the solver's movement fades out (alpha ×0.97 a step) so it always comes to
+  // rest, even if forces never quite balance (nodes pressed against a wall, a crowd).
   let alpha = 1;
-  function tick() {
-    const moved = step();
-    render();
-    if (!drag) alpha *= 0.97;   // ~2 s to come to rest
-    // Stop as soon as nothing visibly moves (under 0.05px a frame); dragging keeps it running.
-    frame = drag || moved > 0.05 ? requestAnimationFrame(tick) : 0;
-  }
-  function wake() {
+
+  // Work out where everything visible belongs: run the simulation to rest, out of sight,
+  // and keep the answer as each node's target (tx, ty). Positions are put back afterwards,
+  // so the change can then be animated from what is on screen now.
+  function solve() {
+    const vis = visible();
+    const was = vis.map((n) => [n.x, n.y]);
+    for (const n of vis) n.vx = n.vy = 0;
     alpha = 1;
-    if (reduce) { for (let i = 0; i < 500 && alpha > 0.02; i++) { step(); alpha *= 0.97; } render(); return; }
-    frame ||= requestAnimationFrame(tick);
+    // Nobody watches these steps, so it cools faster than it could on screen (×0.94).
+    for (let i = 0; i < 400; i++) { const moved = step(vis); alpha *= 0.94; if (moved < 0.05 && i > 12) break; }
+    // Fast cooling can leave neighbouring coins a pixel or three closer than their 40px tap
+    // areas allow; a few direct nudges settle that exactly.
+    const coins = vis.filter((n) => n.kind === 'type');
+    for (let pass = 0; pass < 16; pass++) {
+      let ok = true;
+      for (let i = 0; i < coins.length; i++) for (let j = i + 1; j < coins.length; j++) {
+        const a = coins[i], b = coins[j], dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 0.01;
+        const gap = 2 * TAP + 2 - d;
+        if (gap <= 0) continue;
+        ok = false;
+        const ux = dx / d, uy = dy / d;
+        a.x -= ux * gap / 2; a.y -= uy * gap / 2; b.x += ux * gap / 2; b.y += uy * gap / 2;
+      }
+      if (ok) break;
+    }
+    vis.forEach((n, i) => { n.tx = n.x; n.ty = n.y; n.ts = 1; [n.x, n.y] = was[i]; n.fx = n.x; n.fy = n.y; n.fs = n.s; n.delay = 0; });
+    // Nodes on their way out fold back into their country.
+    for (const n of live()) if (n.leaving) Object.assign(n, { fx: n.x, fy: n.y, fs: n.s, tx: topOf(n).tx ?? topOf(n).x, ty: topOf(n).ty ?? topOf(n).y, ts: 0.3, delay: 0 });
+  }
+
+  // Glide every listed node from (fx, fy, fs) to (tx, ty, ts) over `ms`, eased; each may
+  // start a little later (delay). One requestAnimationFrame loop drives all of it and
+  // stops when the last node arrives. With "reduce motion" on, things simply jump.
+  function tween(list, ms, ease) {
+    anim = { list, ms, ease, t0: performance.now() };
+    if (reduceMotion) { finish(); return; }
+    frame ||= requestAnimationFrame(loop);
+  }
+  function finish() {
+    if (!anim) return;
+    for (const n of anim.list) Object.assign(n, { x: n.tx, y: n.ty, s: n.ts });
+    anim = null;
+    for (const n of live()) if (n.leaving) { n.leaving = false; n.el.remove(); n.edge?.remove(); n.s = 1; }
+    render();
+  }
+  // Stop a glide mid-flight, leaving everything where it is now (for a drag to take over).
+  function halt() {
+    if (!anim) return;
+    anim = null;
+    for (const n of live()) if (n.leaving) { n.leaving = false; n.el.remove(); n.edge?.remove(); n.s = 1; }
+    for (const n of live()) n.s = 1;
+    render();
+  }
+  function loop(t) {
+    frame = 0;
+    if (anim) {
+      let done = true;
+      for (const n of anim.list) {
+        const p = Math.min(1, Math.max(0, (t - anim.t0 - n.delay) / anim.ms));
+        if (p < 1) done = false;
+        const e = anim.ease(p);
+        n.x = n.fx + (n.tx - n.fx) * e; n.y = n.fy + (n.ty - n.fy) * e; n.s = n.fs + (n.ts - n.fs) * e;
+      }
+      if (done) { finish(); return; }
+    }
+    render();
+    if (anim) frame = requestAnimationFrame(loop);
+  }
+  // Something changed (a country opened or closed): solve, then glide there.
+  function settle(ms = 520) {
+    solve();
+    tween(live(), ms, out);
   }
 
   // ---------------------------------------------------------- drawing
@@ -272,8 +351,8 @@ export function mountMap(root, { pieceUrl, total, esc, plural, pieces, decade, s
     return x;
   }
 
-  // Region names sit just above their group of countries and follow it as it
-  // settles or is dragged (placed in render()). Only under "by country".
+  // Region names head their group of countries (placed from layoutHomes()'s boxes).
+  // Only under "by country".
   let regionEls = new Map();
   function drawRegions() {
     gRegions.replaceChildren();
@@ -283,6 +362,7 @@ export function mountMap(root, { pieceUrl, total, esc, plural, pieces, decade, s
       if (items.some((e) => e.region === r)) regionEls.set(r, el('text', { class: 'region' }, gRegions));
     }
     for (const [r, t] of regionEls) t.textContent = r;
+    placeRegions();
   }
   // Each region's name heads its group (the top row of its box from layoutHomes()).
   function placeRegions() {
@@ -315,9 +395,6 @@ export function mountMap(root, { pieceUrl, total, esc, plural, pieces, decade, s
       g.setAttribute('aria-label', `${n.name}, ${plural(pieces(n.items), 'piece')}`);
     }
     g.addEventListener('pointerdown', (ev) => press(ev, n));
-    // A touch that starts on a node belongs to the map (drag or tap), not to page scrolling.
-    // (CSS touch-action is unreliable on SVG elements, so this is done in script.)
-    g.addEventListener('touchstart', (ev) => ev.preventDefault(), { passive: false });
     g.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); choose(n); } });
     n.el = g;
     n.edge = n.kind === 'hub' ? null : el('line', { class: 'edge' });
@@ -334,86 +411,124 @@ export function mountMap(root, { pieceUrl, total, esc, plural, pieces, decade, s
           const dx = W / 2 - n.parent.x, dy = H / 2 - n.parent.y, d = Math.hypot(dx, dy) || 1;
           n.x = n.parent.x + (dx / d) * 12 + (Math.random() - 0.5) * 8;
           n.y = n.parent.y + (dy / d) * 12 + (Math.random() - 0.5) * 8;
+          n.s = 0.2;   // and grow to full size on the way
         }
       }
-      if (!s && n.el.isConnected) { n.el.remove(); n.edge?.remove(); }
+      // Shown again before it finished leaving: it simply turns round.
+      if (s && n.leaving) { n.leaving = false; n.el.classList.remove('gone'); n.edge?.classList.remove('gone'); }
+      // Hidden: fade and fold back into its country, then go (removed when the glide ends).
+      if (!s && n.el.isConnected && !n.leaving) { n.leaving = true; n.el.classList.add('gone'); n.edge?.classList.add('gone'); }
     }
     for (const n of [...subs, ...hubs]) if (n.el.isConnected) gNodes.appendChild(n.el); // groups on top
     // An open country and its contents sit above everything else, so they can always be tapped.
     for (const id of open) {
       const h = nodes.get(id);
       if (h?.kind !== 'hub' || !h.el?.isConnected) continue;
-      const inside = [...nodes.values()].filter((n) => n !== h && n.el?.isConnected && topOf(n) === h);
+      const inside = [...nodes.values()].filter((n) => n !== h && n.el?.isConnected && !n.leaving && topOf(n) === h);
       for (const n of [...inside.filter((n) => n.kind === 'type'), ...inside.filter((n) => n.kind === 'sub'), h]) gNodes.appendChild(n.el);
     }
     render();
   }
 
   const topOf = (n) => (n.kind === 'hub' ? n : n.kind === 'sub' ? n.parent : topOf(n.parent));
+  // Everything on screen, including nodes still on their way out.
+  const live = () => [...nodes.values()].filter((n) => n.el?.isConnected);
+  // Per frame: only positions (and size while growing or folding). Nothing else is touched,
+  // so the browser repaints as little as possible.
   function render() {
-    placeRegions();
-    const root = selected && topOf(selected);
-    for (const n of visible()) {
-      n.el.setAttribute('transform', `translate(${n.x.toFixed(1)},${n.y.toFixed(1)})`);
-      n.el.classList.toggle('on', n === selected);
-      const mine = !root || topOf(n) === root;   // everything outside the selection fades back
-      n.el.classList.toggle('far', !mine);
+    for (const n of live()) {
+      const s = n.s ?? 1;
+      n.el.setAttribute('transform', `translate(${n.x.toFixed(1)},${n.y.toFixed(1)})${s < 0.999 ? ` scale(${s.toFixed(3)})` : ''}`);
       if (n.edge) {
-        n.edge.setAttribute('x1', n.parent.x); n.edge.setAttribute('y1', n.parent.y);
-        n.edge.setAttribute('x2', n.x); n.edge.setAttribute('y2', n.y);
-        n.edge.style.opacity = mine ? 1 : 0.2;
+        n.edge.setAttribute('x1', n.parent.x.toFixed(1)); n.edge.setAttribute('y1', n.parent.y.toFixed(1));
+        n.edge.setAttribute('x2', n.x.toFixed(1)); n.edge.setAttribute('y2', n.y.toFixed(1));
       }
+    }
+  }
+  // When the selection changes: what is selected, and what fades back (a CSS transition).
+  function paint() {
+    const root = selected && topOf(selected);
+    for (const n of live()) {
+      const mine = !root || topOf(n) === root;
+      n.el.classList.toggle('on', n === selected);
+      n.el.classList.toggle('far', !mine);
+      n.edge?.classList.toggle('far', !mine);
     }
   }
 
   // ---------------------------------------------------------- interaction
+  // Mouse: press and move to drag. Touch: a tap opens, a swipe scrolls the page (the map
+  // never traps the finger), and a finger held still for a moment lifts the node to drag.
+  // A dragged node takes what hangs from it along, and everything springs back on release.
   function point(ev) {
     const r = svg.getBoundingClientRect();
     return { x: (ev.clientX - r.left) * (W / r.width), y: (ev.clientY - r.top) * (H / r.height) };
   }
+  const family = (n) => live().filter((m) => !m.leaving && (m === n || (m.parent && (m.parent === n || m.parent.parent === n))));
   function press(ev, n) {
     if (ev.button !== 0) return;
-    try { ev.currentTarget.setPointerCapture(ev.pointerId); } catch {}   // keeps the drag even if the finger leaves the node
-    drag = { node: n, id: ev.pointerId, sx: ev.clientX, sy: ev.clientY, moved: false };
-    wake();
+    const mouse = ev.pointerType === 'mouse';
+    drag = { node: n, id: ev.pointerId, sx: ev.clientX, sy: ev.clientY, last: point(ev), moved: false, live: mouse };
+    if (!mouse) drag.hold = setTimeout(() => {
+      if (drag?.node !== n) return;
+      drag.live = true;
+      n.el.classList.add('lifted');
+      navigator.vibrate?.(8);   // a tick under the finger, where the phone allows it (Android)
+    }, HOLD);
+    try { ev.currentTarget.setPointerCapture(ev.pointerId); } catch {}   // keeps the drag if the finger leaves the node
+  }
+  function release(tap) {
+    const d = drag;
+    drag = null;
+    clearTimeout(d.hold);
+    d.node.el.classList.remove('lifted');
+    svg.classList.remove('dragging');
+    if (d.moved) {
+      // Spring home with a little overshoot.
+      for (const m of d.group) Object.assign(m, { fx: m.x, fy: m.y, fs: m.s, tx: m.ox, ty: m.oy, ts: 1, delay: 0 });
+      tween(d.group, 620, back);
+    } else if (tap) choose(d.node);
   }
   svg.addEventListener('pointermove', (ev) => {
     if (!drag || drag.id !== ev.pointerId) return;
-    if (!drag.moved && Math.hypot(ev.clientX - drag.sx, ev.clientY - drag.sy) < THRESHOLD) return;
-    drag.moved = true;
-    svg.classList.add('dragging');
-    Object.assign(drag.node, point(ev));
+    const far = Math.hypot(ev.clientX - drag.sx, ev.clientY - drag.sy) > (drag.live && ev.pointerType === 'mouse' ? THRESHOLD : 10);
+    if (!drag.live) { if (far) { clearTimeout(drag.hold); drag = null; } return; }   // a swipe: let the page scroll
+    if (!drag.moved) {
+      if (!far) return;
+      drag.moved = true;
+      halt();   // a glide still running stops where it is; the finger takes over
+      drag.group = family(drag.node);
+      for (const m of drag.group) { m.ox = m.x; m.oy = m.y; }
+      svg.classList.add('dragging');
+    }
+    const p = point(ev), dx = p.x - drag.last.x, dy = p.y - drag.last.y;
+    drag.last = p;
+    for (const m of drag.group) { m.x += dx; m.y += dy; }
+    frame ||= requestAnimationFrame(loop);   // drawn on the next frame, at most once a frame
   });
+  // Once a node is lifted, the finger moves it instead of scrolling the page.
+  svg.addEventListener('touchmove', (ev) => { if (drag?.live) ev.preventDefault(); }, { passive: false });
   svg.addEventListener('pointerup', (ev) => {
     if (!drag || drag.id !== ev.pointerId) return;
-    const { node: n, moved } = drag;
-    drag = null;
     pressed = true;   // swallow the click event this press is about to produce
-    svg.classList.remove('dragging');
-    if (!moved) choose(n);
-    wake();
+    release(true);
   });
   let pressed = false;
-  // The browser or OS took the gesture over (a system swipe, a call): end the drag cleanly,
+  // The browser or OS took the gesture over (a scroll, a system swipe, a call): end cleanly,
   // without treating it as a tap, so nothing is left frozen mid-air.
-  const cancel = (ev) => {
-    if (!drag || drag.id !== ev.pointerId) return;
-    drag = null;
-    svg.classList.remove('dragging');
-    wake();
-  };
+  const cancel = (ev) => { if (drag && drag.id === ev.pointerId) release(false); };
   svg.addEventListener('pointercancel', cancel);
   svg.addEventListener('lostpointercapture', cancel);
   svg.addEventListener('click', (ev) => {
     if (pressed) { pressed = false; return; }
-    if (ev.target === svg && selected) { selected = null; showPanel(); render(); }  // empty space clears
+    if (ev.target === svg && selected) { selected = null; showPanel(); paint(); }  // empty space clears
   });
 
   function choose(n) {
     if (n.kind === 'type') selected = n;
     else if (selected === n && open.has(n.id)) { open.delete(n.id); selected = n.kind === 'sub' ? n.parent : null; } // second click closes
     else { open.add(n.id); if (n.kind === 'sub') open.add(n.parent.id); selected = n; }
-    draw(); showPanel(); wake();
+    draw(); showPanel(); settle(); paint();
   }
 
   // ---------------------------------------------------------- panel
@@ -461,10 +576,10 @@ export function mountMap(root, { pieceUrl, total, esc, plural, pieces, decade, s
     if (width !== lastW) {
       lastW = width;
       // Next frame: re-packing may resize the stage, which must not happen inside this callback.
-      requestAnimationFrame(() => { layoutHomes(); drawRegions(); wake(); });
-      return;
+      // Laid out again at once, without animation: a rotated phone should just look right.
+      requestAnimationFrame(() => { layoutHomes(); drawRegions(); solve(); for (const n of live()) Object.assign(n, { x: n.tx ?? n.x, y: n.ty ?? n.y, s: 1 }); anim = null; render(); });
     }
-    drawRegions(); wake();
+    // A new height alone is the stage growing to fit the layout: nothing to redo.
   }).observe(svg);
 
   return { show };
