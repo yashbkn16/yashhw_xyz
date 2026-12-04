@@ -96,6 +96,7 @@ scripts/sync.py         Notion (+ Numista) → data/; standard library only
 .github/workflows/sync.yml  runs the sync daily at 00:30 UTC (06:00 IST) and on demand
 style.css               all styles; colours and fonts are the four variables at the top
 site.js                 scramble effect (classic script, loaded on every page)
+robots.txt, sitemap.xml for search engines (see 7c)
 404.html                shown by GitHub Pages for any address that doesn't exist (absolute links)
 og.png, og-coins.png    link-preview images (1200×630); source: scripts/og-card.html
 scripts/og-card.html    renders the preview images (see "Link previews" below)
@@ -320,7 +321,13 @@ Mac, Python lacks CA certificates; prefix with `SSL_CERT_FILE=/etc/ssl/cert.pem`
 - Opening a country: its sub-groups (countries with more than `SPLIT = 25` types: by `era`
   or coins/notes, dashed rings) or types burst out towards the middle of the map, avoid
   only each other and their own country, and are drawn on top of everything.
-  Spacing: coins 40 px apart (tap areas), sub-groups by their name width.
+  The open country grows (`GROW = 1.3`, its contents spaced around the bigger circle).
+  **One country open at a time**: opening another closes the first. A tap on empty map
+  space (or Escape) closes everything (`collapse()`; the owner asked for this, Dec 2026).
+  The key says so: "tap a country to open it, anywhere else to close", then "hold to drag"
+  on touch screens or "drag anything" with a mouse.
+  Spacing: coins 40 px apart (tap areas), sub-groups by their name width; after `solve()`
+  a few direct nudges enforce these exactly (fast cooling can leave them a little short).
 - **Motion = solve, then glide** (Dec 2026; the owner asked for it "smooth"). The spring
   simulation (`step()`: springs to parent/home, capped short-range repulsion through a
   spatial grid `CELL = 90`, speed cap `MAXV = 12`, damping 0.8, walls absorb, cooling
@@ -427,6 +434,23 @@ split big countries by decade, show piece labels on hover only, and draw on one 
   changing an image, re-scrape via each site's debugger (e.g. LinkedIn Post Inspector).
 - `404.html` is served by GitHub Pages for unknown addresses; it uses absolute links and
   `noindex`. A local `python3 -m http.server` does not use it.
+
+## 7c. Search (Dec 2026: "Yash Jain" did not find this site)
+
+- The name is shared by many people, and the site moved domains in Nov 2026 (the old
+  `yashhw.xyz` is now someone else's parked page), so Google has to learn the new one.
+- `robots.txt` allows everything and points to `sitemap.xml` (the three pages; add a page
+  there when one is added). Each page has a canonical URL.
+- The home page carries a schema.org `Person` (JSON-LD): name, job title, employer, college,
+  city, and `sameAs` links to the owner's profiles. Those links are what tell Google this
+  Yash Jain apart from the others; keep them in step with the links on the page. Facts in it
+  come from the home page and CV only.
+- Titles say who: "Yash Jain · Software Engineer, Bengaluru", "Yash Jain · CV".
+- What only the owner can do, and matters most: verify the domain in Google Search Console
+  (DNS TXT record at Namecheap), submit `https://yashw.xyz/sitemap.xml`, request indexing of
+  `/`; put `https://yashw.xyz` in the LinkedIn, GitHub, twitter and LeetCode profiles (links
+  back from those profiles are the strongest signal). Bing Webmaster Tools can import from
+  Search Console.
 
 ## 8. Domain and hosting
 
