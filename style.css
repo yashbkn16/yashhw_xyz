@@ -31,6 +31,8 @@ body {
 .mono, nav, time { font-family: var(--mono); font-size: .875rem; }
 
 a { color: inherit; }
+/* Phones: no grey flash box on tap; the bracketed controls invert instead (site.js adds .pressed). */
+a, button, summary, svg { -webkit-tap-highlight-color: transparent; }
 p a { text-decoration-thickness: 1px; text-underline-offset: 3px; }
 
 /* Bracketed links invert on hover: the site's one interaction style. */
@@ -40,7 +42,8 @@ nav a, .links a, button {
   transition: background-color .15s, color .15s;
 }
 nav a:hover, .links a:hover, button:hover,
-nav a[aria-current="page"], button[aria-pressed="true"] {
+nav a[aria-current="page"], button[aria-pressed="true"],
+nav a.pressed, .links a.pressed, button.pressed, a.pressed {
   background: var(--fg);
   color: var(--bg);
 }
@@ -115,7 +118,12 @@ summary {
 summary::-webkit-details-marker { display: none; }
 summary::before { content: "+"; font-family: var(--mono); opacity: .5; width: 1.25rem; }
 details[open] summary::before { content: "−"; }
-summary:hover { background: var(--fg); color: var(--bg); }
+summary:hover, summary:active { background: var(--fg); color: var(--bg); }
+/* Rows open and close smoothly where the browser can animate to "auto" (Chrome, Safari 18.4+);
+   elsewhere they simply open, as before. */
+:root { interpolate-size: allow-keywords; }
+details::details-content { block-size: 0; overflow: hidden; transition: block-size .35s cubic-bezier(.33, 1, .68, 1), content-visibility .35s allow-discrete; }
+details[open]::details-content { block-size: auto; }
 summary b { font-weight: 400; flex: 1; }
 summary small { font-family: var(--mono); opacity: .55; }
 
@@ -180,9 +188,9 @@ img.face.catalogue { opacity: .85; }
   height: clamp(26rem, 72vh, 46rem);
   border: 1px solid rgb(244 241 234 / .25);
 }
-.stage svg { width: 100%; height: 100%; display: block; touch-action: pan-y; user-select: none; }
-/* On touch screens: swiping empty map space scrolls the page; pressing a node drags it. */
-.node { touch-action: none; }
+.stage svg { width: 100%; height: 100%; display: block; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+/* On touch screens a swipe anywhere on the map scrolls the page; a tap opens; press and hold
+   lifts a node to drag it (map.js). */
 /* Phones: a taller stage gives the regions room to spread out vertically. */
 @media (max-width: 40rem) {
   .stage { height: 78vh; }
@@ -209,7 +217,13 @@ img.face.catalogue { opacity: .85; }
 .node:hover .mark, .node.on .mark { fill: var(--fg); }
 .node:hover .count, .node.on .count { fill: var(--bg); }
 .node:focus-visible .mark { stroke-dasharray: 2 2; }
-.node.far { opacity: .22; }
+.node, .edge { transition: opacity .3s; }
+.node.far, .edge.far { opacity: .22; }
+.edge.far { opacity: .05; }
+.node.gone, .edge.gone { opacity: 0; pointer-events: none; }   /* folding back into a closed country */
+/* Held to drag: the mark grows a little under the finger. */
+.node .mark { transform-box: fill-box; transform-origin: center; transition: fill .15s, transform .2s cubic-bezier(.34, 1.56, .64, 1); }
+.node.lifted .mark { transform: scale(1.3); }
 .dragging, .dragging .node { cursor: grabbing; }
 
 /* ---------- Page entrance ----------
@@ -223,6 +237,13 @@ body > :not(nav) {
   animation: enter .5s cubic-bezier(.33, 1, .68, 1) .25s backwards;
 }
 
+/* Moving between pages: the old page fades as the new one drops in (browsers that support
+   cross-page view transitions; others just load the page). The nav stays put. */
+@view-transition { navigation: auto; }
+nav { view-transition-name: nav; }
+::view-transition-old(root) { animation-duration: .2s; }
+
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
+  @view-transition { navigation: none; }
 }

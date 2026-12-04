@@ -72,8 +72,10 @@ function listPage() {
   // The whole collection at face value, at today's rates. Hidden if rates can't load.
   function showWorth() {
     if (!rates) return;
+    // The number rolls through digits as it appears, and again when the currency changes.
+    const t = document.getElementById('worth-total');
+    if (window.scrambleTo) window.scrambleTo(t, total(collection)); else t.textContent = total(collection);
     document.getElementById('worth').hidden = false;
-    document.getElementById('worth-total').textContent = total(collection);
     // Rates are daily: say which day, and how the total moved since the day before.
     const change = rates.before && sum(collection) - sum(collection, rates.before);
     const moved = change == null ? '' : Math.abs(change) < 0.005 ? ` · unchanged since ${rates.before.date}`

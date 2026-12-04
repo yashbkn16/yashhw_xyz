@@ -37,18 +37,32 @@ meant to be visible to anyone who views source.
 - No decorative rules like `=====`, no emoji, no photo of the owner, no icons.
 - Content column is `48rem`; the coins page uses `body.wide` (`64rem`) for the map.
 
-**Motion** (both modelled on cguti.xyz, both off under `prefers-reduced-motion`)
+**Motion** (modelled on cguti.xyz; under `prefers-reduced-motion` everything that moves stops, the scramble stays)
 - *Scramble* (`site.js`): links in `nav` and `.links`, every `button`, and anything with
   `data-scramble` shuffle through characters A–} (char codes 65–125, brackets included,
-  spaces held) the first time each comes into view (IntersectionObserver, so links
-  below the fold on phones scramble when scrolled to) and on every hover or tap,
-  50 frames × 30 ms. With the OS "Reduce Motion" / "Remove animations" setting on
-  it still runs, shortened to 12 frames: letters change in place and nothing moves.
-  (It used to switch off entirely, and the owner's iPhone has Reduce Motion on, so
-  it never showed there. Keep it on.) The slide-in entrance does stop under that setting. Body text never
-  scrambles. The name on the **CV** page must **not** scramble; on the home page it does.
+  spaces held), 50 frames: 30 ms each with a mouse (1.5 s), 36 ms on touch screens (1.8 s).
+  - When: the first time each is properly in view (IntersectionObserver, threshold 0.6),
+    items arriving together one after another (70 ms apart, 110 ms on phones, a "wave");
+    on every hover (delegated, so links the coins pages add later get it too); on touch,
+    the moment the finger lands.
+  - Phones have no hover, so a touched control also takes the inverted hover look
+    (`.pressed`), and a tapped link **to this site** waits 240 ms before the page changes,
+    so the effect is seen. Links to other sites open at once (so the phone can hand them to
+    their app), as do new-tab, modified and in-page links.
+  - `data-scramble="digits"` rolls only the digits (the collection's value; `window.scrambleTo(el,
+    text)` replays it when the value or currency changes).
+  - The OS "Reduce Motion" setting does **not** shorten it: letters change in place and
+    nothing moves. (It used to cut it to 12 frames, 0.36 s; on the owner's iPhone, which has
+    Reduce Motion on, that was too fast to notice. Keep it full length.)
+  - Body text never scrambles. The name on the **CV** page must **not** scramble; on the
+    home page it does.
 - *Entrance* (`style.css`, "Page entrance"): everything below the nav drops 15 px and fades
   in, 0.5 s after a 0.25 s delay, easing `cubic-bezier(.33,1,.68,1)`.
+- *Between pages*: cross-document view transitions (`@view-transition { navigation: auto }`):
+  the old page fades in 0.2 s, the nav stays put, the new page drops in. Browsers without
+  support just load the page. Off under Reduce Motion.
+- *Small things*: no grey tap-highlight box on phones; list rows (`<details>`) open and
+  close smoothly where the browser can animate to `auto` (`interpolate-size`).
 
 **Voice and content**
 - The owner is an engineer; keep it technical, confident, a little sassy, and short.
@@ -307,17 +321,33 @@ Mac, Python lacks CA certificates; prefix with `SSL_CERT_FILE=/etc/ssl/cert.pem`
   or coins/notes, dashed rings) or types burst out towards the middle of the map, avoid
   only each other and their own country, and are drawn on top of everything.
   Spacing: coins 40 px apart (tap areas), sub-groups by their name width.
-- Physics: springs to parent/home, capped short-range repulsion through a spatial grid
-  (`CELL = 90`), speed cap `MAXV = 12`, damping 0.8, walls absorb. **Cooling** (`alpha`,
-  ×0.97 a frame, reheated by any change or drag) makes free movement fade out in ~2 s;
-  the loop stops when nothing moves more than 0.05 px a frame. Without cooling, nodes
-  pinned against a wall crept forever and the loop never stopped.
+- **Motion = solve, then glide** (Dec 2026; the owner asked for it "smooth"). The spring
+  simulation (`step()`: springs to parent/home, capped short-range repulsion through a
+  spatial grid `CELL = 90`, speed cap `MAXV = 12`, damping 0.8, walls absorb, cooling
+  `alpha` ×0.97 a step) is only a solver: `solve()` runs it to rest in one go, out of
+  sight, keeps the result as each node's target (`tx, ty`), and puts positions back. Then
+  `tween()` glides every node there on an eased curve, one requestAnimationFrame loop that
+  stops when the last node arrives. Before this, the physics ran live: things jostled,
+  then crawled for ~2 s as the cooling slowed them, and each phone looked different.
+  - Durations: entrance 460 ms with a small overshoot (`back`), countries popping up in a
+    sweep from west to east; opening/closing 520 ms (`out`), new nodes growing from 20 %
+    out of their country, closed ones fading and folding back into it (`.gone`), then
+    removed; a released drag springs home in 620 ms (`back`).
+  - Per frame only `transform` attributes (and edge ends) are written; selection classes
+    (`.on`, `.far`) change only when the selection does (`paint()`), and fade by CSS.
+  - Reduce Motion: no glides, things are simply in place.
+  - Measure before and after any change here (section 7, "Map smoothness").
 - **Touch.** Every node has an invisible tap area (`.hit`) over its circle and name, at
-  least 44 px. A touch that starts on a node is claimed in script (`touchstart`
-  `preventDefault`, because CSS `touch-action` is unreliable on SVG); a swipe on empty map
-  space scrolls the page (`touch-action: pan-y` on the SVG), which matters because on
-  phones the map is taller than the screen. `pointercancel`/`lostpointercapture` end a
-  drag cleanly. The `click` that follows a tap is swallowed (Android retargeting).
+  least 44 px. On a phone the map never traps the finger: a **tap** opens, a **swipe
+  scrolls the page** even when it starts on a country (on phones the map is taller than the
+  screen and nearly all of it is tap area), and a finger **held still for 260 ms** (`HOLD`)
+  lifts the node (`.lifted`: the mark grows; Android also gives a short vibration) so it
+  can be dragged; only then does a non-passive `touchmove` handler stop the page scrolling.
+  A dragged node carries what hangs from it and springs home on release. With a mouse,
+  press and move drags at once. `pointercancel`/`lostpointercapture` end a press cleanly.
+  The `click` that follows a tap is swallowed (Android retargeting). (Until Dec 2026 any
+  touch on a node was claimed with `touchstart` `preventDefault`, which made the map hard
+  to scroll past on a phone.)
 - A one-line key above the map explains the arrangement; keep it and the region names.
 
 Scaling plan when the collection grows: up to ~300 types nothing changes; past ~500,
@@ -347,8 +377,16 @@ split big countries by decade, show piece labels on hover only, and draw on one 
   its panel, the map comes to rest within ~3 s (sample node transforms twice, 1 s apart),
   and the decade and list views work.
 - **Touch**: Playwright's mouse drag is not a finger. Use Chromium's CDP
-  `Input.dispatchTouchEvent` on the Pixel 7 profile: a finger drag on a country must move
-  it and let it spring home; a swipe on empty map space must scroll the page.
+  `Input.dispatchTouchEvent` on the Pixel 7 profile: a quick swipe that starts on a country
+  must scroll the page and not move it; press, hold 0.4 s, then move must lift and drag it
+  (page not scrolling) and let it spring home; a tap must open it.
+- **Map smoothness**: compare old and new on the Pixel 7 profile with the CPU slowed 4×
+  (CDP `Emulation.setCPUThrottlingRate`): record requestAnimationFrame intervals while
+  opening India, a sub-group and Thailand, and report the 95th percentile frame, frames
+  over 20 ms, the longest task (the synchronous `solve()`), and how long until the
+  transforms stop changing. Serve the old version from a `git worktree` on another port.
+- Python 3.15 on the owner's Mac has no wheel for Playwright's `greenlet` (pip hangs
+  compiling it): make the throwaway venv with Apple's `/usr/bin/python3` (3.9).
 - **Numista matching**: test offline with a fake `sync.numista` that filters a small
   hand-made catalogue by query words, issuer and year, like the API does. Include the
   cases that once went wrong (see the matching rules above).

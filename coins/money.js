@@ -45,11 +45,14 @@ export async function loadRates() {
 
 /** The day before's rates, from the archive, to show how the value moved. */
 async function previous(day) {
-  const d = new Date(day + 'T00:00:00Z');
-  d.setUTCDate(d.getUTCDate() - 1);
-  for (const url of daily(iso(d))) {
+  // The archive on jsDelivr only: a day not archived yet answers 404 there quietly, while
+  // the pages.dev mirror answers without CORS headers and the browser logs an error.
+  // If yesterday is not archived yet, the day before will do.
+  for (const back of [1, 2]) {
+    const d = new Date(day + 'T00:00:00Z');
+    d.setUTCDate(d.getUTCDate() - back);
     try {
-      const r = await fetch(url).then((r) => r.json());
+      const r = await fetch(daily(iso(d))[1]).then((r) => r.json());
       if (r.inr?.usd) return { rates: { ...upper(r.inr), INR: 1 }, date: pretty(r.date) };
     } catch {}
   }
